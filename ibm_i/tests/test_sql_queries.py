@@ -2,8 +2,12 @@
 # All rights reserved
 # Licensed under a 3-clause BSD style license (see LICENSE)
 
+import mock
 import pytest
 
+from datadog_checks.dev.utils import get_metadata_metrics
+from datadog_checks.ibm_i import IbmICheck
+from datadog_checks.ibm_i.check import SystemInfo
 from datadog_checks.ibm_i.config_models import InstanceConfig
 from datadog_checks.ibm_i.queries import query_map
 
@@ -50,3 +54,25 @@ def test_get_message_queue_info(selected_message_queues, expected):
     ]
     assert qmap_output['message_queue_info']['query']['text'] == expected
     assert qmap_output['message_queue_info']['query']['timeout'] == 3
+
+
+def test_subsystem_tagged_by_library(aggregator, dd_run_check):
+    """Same-named subsystem descriptions in different libraries must produce distinct series."""
+    instance = {'queries': [{'name': 'subsystem'}]}
+    check = IbmICheck('ibm_i', {}, [instance])
+    rows = [
+        ['QBATCH', 'QSYS', 1, 3],
+        ['QBATCH', 'MYLIB', 0, 0],
+    ]
+    with (
+        mock.patch('datadog_checks.ibm_i.IbmICheck.fetch_system_info', return_value=SystemInfo('host', 7, 4)),
+        mock.patch('datadog_checks.ibm_i.IbmICheck.execute_query', return_value=rows),
+    ):
+        dd_run_check(check)
+
+    for library, active, active_jobs in (('QSYS', 1, 3), ('MYLIB', 0, 0)):
+        tags = ['subsystem_name:QBATCH', f'subsystem_library:{library}']
+        aggregator.assert_metric('ibm_i.subsystem.active', value=active, tags=tags, hostname='host')
+        aggregator.assert_metric('ibm_i.subsystem.active_jobs', value=active_jobs, tags=tags, hostname='host')
+    aggregator.assert_all_metrics_covered()
+    aggregator.assert_metrics_using_metadata(get_metadata_metrics(), check_submission_type=True)
