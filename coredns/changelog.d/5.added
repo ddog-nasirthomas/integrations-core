@@ -1,0 +1,1 @@
+Add the `coredns.health_request_failure_count` metric from the `coredns_health_request_failures_total` health plugin counter.
