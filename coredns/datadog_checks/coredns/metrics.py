@@ -84,6 +84,8 @@ NEW_METRICS = {
     # grpc: https://github.com/coredns/coredns/tree/v1.7.0/plugin/grpc
     'coredns_grpc_requests_total': 'grpc.request_count',
     'coredns_grpc_responses_total': 'grpc.response_rcode_count',
+    # health: https://github.com/coredns/coredns/tree/v1.7.0/plugin/health
+    'coredns_health_request_failures_total': 'health_request_failure_count',
     # hosts: https://github.com/coredns/coredns/tree/v1.7.0/plugin/hosts
     'coredns_hosts_entries': 'hosts.entries_count',
     # metrics: https://github.com/coredns/coredns/tree/v1.7.0/plugin/metrics

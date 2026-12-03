@@ -160,6 +160,7 @@ METRICS_V1_8 = COMMON_METRICS + [
     NAMESPACE + '.forward_healthcheck_broken_count',
     NAMESPACE + '.hosts.reload_timestamp',
     NAMESPACE + '.reload.failed_count',
+    NAMESPACE + '.health_request_failure_count',
 ]
 
 METRICS_V1_8_OMV2 = COMMON_METRICS_OMV2 + [
@@ -172,6 +173,7 @@ METRICS_V1_8_OMV2 = COMMON_METRICS_OMV2 + [
     NAMESPACE + '.forward_healthcheck_broken_count.count',
     NAMESPACE + '.hosts.reload_timestamp',
     NAMESPACE + '.reload.failed_count.count',
+    NAMESPACE + '.health_request_failure_count.count',
 ]
 
 METRICS = METRICS_V1_8 if COREDNS_VERSION[:2] == [1, 8] else METRICS_V1_2
