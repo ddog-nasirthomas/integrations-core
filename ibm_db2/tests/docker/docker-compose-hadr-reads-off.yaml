@@ -1,0 +1,33 @@
+# HADR pair for the Agent E2E environment: the standby keeps the default DB2_HADR_ROS (off),
+# so only the primary accepts client connections. Ports are published because the Agent
+# runs on the host network and cannot reach container IPs on every platform.
+x-db2: &db2
+  image: ${DB2_IMAGE}
+  platform: linux/amd64
+  privileged: true
+  shm_size: 1g
+  environment:
+    LICENSE: accept
+    DB2INST1_PASSWORD: db2inst1-pwd
+  volumes:
+    - backup:/hadr
+
+services:
+  primary:
+    <<: *db2
+    hostname: primary
+    container_name: ibm_db2_hadr_ro_primary
+    ports:
+      - "${DB2_HADR_PRIMARY_HOST_PORT}:50000"
+    volumes:
+      - backup:/hadr
+      - ./hadr-reads-off-workload.sh:/workload/hadr-reads-off-workload.sh:ro
+  standby:
+    <<: *db2
+    hostname: standby
+    container_name: ibm_db2_hadr_ro_standby
+    ports:
+      - "${DB2_HADR_STANDBY_HOST_PORT}:50000"
+
+volumes:
+  backup:

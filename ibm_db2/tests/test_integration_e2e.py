@@ -7,11 +7,17 @@ import pytest
 
 from datadog_checks.base import AgentCheck
 from datadog_checks.base.stubs.aggregator import AggregatorStub
+from datadog_checks.dev.utils import get_metadata_metrics
 from datadog_checks.ibm_db2 import IbmDb2Check
 
 from . import metrics
+from .common import DB2_HADR_READS_OFF
+
+# These tests target the standalone server; the reads-off HADR pair has its own test.
+standalone = pytest.mark.skipif(DB2_HADR_READS_OFF, reason='Runs against the standalone server')
 
 
+@standalone
 @pytest.mark.integration
 @pytest.mark.usefixtures('dd_environment')
 def test_standard(aggregator, instance):
@@ -21,6 +27,7 @@ def test_standard(aggregator, instance):
     _assert_standard(aggregator)
 
 
+@standalone
 @pytest.mark.e2e
 def test_e2e(dd_agent_check, instance):
     aggregator = dd_agent_check(instance, rate=True)
@@ -28,6 +35,7 @@ def test_e2e(dd_agent_check, instance):
     _assert_standard(aggregator)
 
 
+@standalone
 @pytest.mark.e2e
 def test_dbm_e2e(dd_agent_check: Callable[..., AggregatorStub], instance: dict):
     """The packaged Agent emits query deltas and FQT with real obfuscation, metadata, and identity."""
@@ -76,6 +84,54 @@ def test_dbm_e2e(dd_agent_check: Callable[..., AggregatorStub], instance: dict):
     for event in (payload, sample):
         assert event['database_instance'] == f"{instance['host']}:{instance['port']}"
     assert sample['host'] == payload['host']
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(not DB2_HADR_READS_OFF, reason='Runs in the hadr-reads-off environment')
+def test_e2e_hadr_reads_off(dd_agent_check: Callable[..., AggregatorStub]):
+    """The primary reports the standard surface; a standby without reads reports only a failed connection."""
+    aggregator = dd_agent_check(rate=True)
+
+    def service_checks(name: str, role: str) -> list:
+        return [sc for sc in aggregator.service_checks(name) if f'hadr_role:{role}' in sc.tags]
+
+    primary = service_checks('ibm_db2.can_connect', 'primary')
+    assert primary and all(sc.status == AgentCheck.OK for sc in primary)
+    statuses = service_checks('ibm_db2.status', 'primary')
+    assert statuses and all(sc.status == AgentCheck.OK for sc in statuses)
+
+    standby = service_checks('ibm_db2.can_connect', 'standby')
+    assert standby
+    for sc in standby:
+        assert sc.status == AgentCheck.CRITICAL
+        assert sc.message == 'Unable to create new connection to database: datadog'
+        assert {'db:datadog', 'foo:bar'} <= set(sc.tags)
+    assert not service_checks('ibm_db2.status', 'standby')
+
+    def identities(role: str) -> set[str]:
+        return {
+            tag
+            for sc in service_checks('ibm_db2.can_connect', role)
+            for tag in sc.tags
+            if tag.startswith('database_instance:')
+        }
+
+    assert len(identities('primary')) == len(identities('standby')) == 1
+    assert identities('primary') != identities('standby')
+
+    for metric in metrics.STANDARD:
+        aggregator.assert_metric_has_tag(metric, 'hadr_role:primary')
+        aggregator.assert_metric_has_tag(metric, 'db:datadog')
+        aggregator.assert_metric_has_tag(metric, 'foo:bar')
+        aggregator.assert_metric_has_tag_prefix(metric, 'database_instance:')
+    standby_metrics = sorted(
+        name
+        for name in aggregator.metric_names
+        if any('hadr_role:standby' in metric.tags for metric in aggregator.metrics(name))
+    )
+    assert standby_metrics == []
+    aggregator.assert_all_metrics_covered()
+    aggregator.assert_metrics_using_metadata(get_metadata_metrics())
 
 
 def _assert_standard(aggregator):
