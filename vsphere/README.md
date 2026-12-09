@@ -86,6 +86,8 @@ This check watches vCenter's Event Manager for events and emits them to Datadog.
 
 Use the `include_events` parameter section in the [sample vsphere.d/conf.yaml][4] to collect additional events from the `vim.event` class .
 
+vCenter does not log an AlarmStatusChangedEvent when an alarm fires again while it is already triggered. To collect these repeat alarm firings, add AlarmActionTriggeredEvent to `include_events`: vCenter logs it each time an alarm action runs, including the repeats configured on the alarm. vCenter only logs this event for alarms that have an action configured. Setting `include_events` replaces the default event list, so also list the default events you want to keep.
+
 ### Service Checks
 
 See [service_checks.json][12] for a list of service checks provided by this integration.
