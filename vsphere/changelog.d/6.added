@@ -1,0 +1,1 @@
+Add a dedicated event format for `AlarmActionTriggeredEvent`, so alarms that fire again while already triggered can be collected through `include_events`.
