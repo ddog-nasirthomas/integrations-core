@@ -223,13 +223,14 @@ def get_subsystem_info(timeout):
         'name': 'subsystem',
         'query': {
             'text': (
-                'SELECT SUBSYSTEM_DESCRIPTION, CASE WHEN STATUS = \'ACTIVE\' THEN '
+                'SELECT SUBSYSTEM_DESCRIPTION, SUBSYSTEM_DESCRIPTION_LIBRARY, CASE WHEN STATUS = \'ACTIVE\' THEN '
                 '1 ELSE 0 END, CURRENT_ACTIVE_JOBS FROM QSYS2.SUBSYSTEM_INFO'
             ),
             'timeout': timeout,
         },
         'columns': [
             {'name': 'subsystem_name', 'type': 'tag'},
+            {'name': 'subsystem_library', 'type': 'tag'},
             {'name': 'ibm_i.subsystem.active', 'type': 'gauge'},
             {'name': 'ibm_i.subsystem.active_jobs', 'type': 'gauge'},
         ],
