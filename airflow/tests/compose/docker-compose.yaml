@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:12-alpine
+    image: postgres:16-alpine
     hostname: airflow-postgres
     container_name: airflow-postgres
     environment:
@@ -26,6 +26,11 @@ services:
       # auth backends for Airflow 2.6 - https://airflow.apache.org/docs/apache-airflow/2.6.1/configurations-ref.html#auth-backends # noqa
       AIRFLOW__API__AUTH_BACKEND: airflow.api.auth.backend.basic_auth
       AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth
+      # Airflow 3 SimpleAuthManager, ignored by Airflow 2. init.sh writes the admin password into the file.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: airflow:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_manager_passwords.json
+      # Shared by the API server, scheduler and task runners so that issued JWTs validate everywhere
+      AIRFLOW__API_AUTH__JWT_SECRET: datadog-airflow-e2e-jwt-secret
       # -- CORE
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
@@ -40,6 +45,10 @@ services:
       DB__USERNAME: airflow
       DB__PASSWORD: airflow
       DB__NAME: airflow
+      # Set on the container, not in init.sh, so that `docker exec ... airflow` commands use the same
+      # database. Airflow 2.3+ reads `[database] sql_alchemy_conn`; Airflow 3 no longer maps the
+      # `[core]` alias and silently falls back to sqlite.
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
     volumes:
       - ./dags:/opt/airflow/dags
     ports:
