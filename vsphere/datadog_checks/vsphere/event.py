@@ -21,6 +21,15 @@ from .constants import (
 )
 
 
+def _get_alarm_agg_key(alarm_event):
+    """Aggregation key shared by alarm events, so events about the same alarm on the same entity are grouped."""
+    return 'h:{0}|dc:{1}|a:{2}'.format(
+        sha256(alarm_event.entity.name.encode('utf-8')).hexdigest()[:10],
+        sha256(alarm_event.datacenter.name.encode('utf-8')).hexdigest()[:10],
+        sha256(alarm_event.alarm.name.encode('utf-8')).hexdigest()[:10],
+    )
+
+
 class VSphereEvent(object):
     UNKNOWN = 'unknown'
 
@@ -147,13 +156,6 @@ class VSphereEvent(object):
 
         TO_ALERT_TYPE = {'green': 'success', 'yellow': 'warning', 'red': 'error', 'gray': 'info'}
 
-        def get_agg_key(alarm_event):
-            return 'h:{0}|dc:{1}|a:{2}'.format(
-                sha256(alarm_event.entity.name.encode('utf-8')).hexdigest()[:10],
-                sha256(alarm_event.datacenter.name.encode('utf-8')).hexdigest()[:10],
-                sha256(alarm_event.alarm.name.encode('utf-8')).hexdigest()[:10],
-            )
-
         host_name = self.hostname
         entity_name = self.raw_event.entity.name
 
@@ -182,12 +184,49 @@ class VSphereEvent(object):
             status=trans_after,
         )
         self.payload['alert_type'] = TO_ALERT_TYPE[trans_after]
-        self.payload['event_object'] = get_agg_key(self.raw_event)
+        self.payload['event_object'] = _get_alarm_agg_key(self.raw_event)
         self.payload['msg_text'] = (
             "vCenter monitor status changed on this alarm, it was {before} and it's now {after}.".format(
                 before=trans_before, after=trans_after
             )
         )
+        self.payload['host'] = host_name
+
+        # VMs and hosts submit these as host tags
+        if self.host_type.lower() not in DEFAULT_EVENT_RESOURCES:
+            self.payload['tags'].extend(
+                [
+                    'vsphere_type:{}'.format(self.host_type),
+                    'vsphere_resource:{}'.format(entity_name),
+                ]
+            )
+
+        return self.payload
+
+    def transform_alarmactiontriggeredevent(self):
+        # vCenter logs this event each time an alarm action runs, including the repeats at the alarm's
+        # actionFrequency while it stays triggered, which AlarmStatusChangedEvent doesn't report.
+        host_name = self.hostname
+        entity_name = self.raw_event.entity.name
+
+        # Capitalize the VM host type, like the alarm status change events
+        if self.entity_type == vim.VirtualMachine:
+            self.host_type = 'VM'
+
+        if self.entity_type == vim.VirtualMachine or self.entity_type == vim.HostSystem:
+            host_name = entity_name
+        if self.host_type is None:
+            return None
+
+        self.payload['msg_title'] = "[Action triggered] {monitor} on {host_type} {entity_name}".format(
+            monitor=self.raw_event.alarm.name,
+            host_type=self.host_type,
+            entity_name=entity_name,
+        )
+        self.payload['msg_text'] = "@@@\n{0}\n@@@".format(self.raw_event.fullFormattedMessage)
+        # The datacenter is optional on vCenter events and is part of the aggregation key
+        if self.raw_event.datacenter is not None:
+            self.payload['event_object'] = _get_alarm_agg_key(self.raw_event)
         self.payload['host'] = host_name
 
         # VMs and hosts submit these as host tags

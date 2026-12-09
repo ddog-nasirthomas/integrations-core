@@ -319,12 +319,38 @@ instances:
     ##
     ## The default events reported are listed here:
     ## https://github.com/DataDog/integrations-core/tree/master/vsphere#events
+    ##
+    ## Setting this option replaces the default event list. To keep collecting the default events,
+    ## list them here along with the events you add, as in the example below.
+    ##
+    ## vCenter reports an alarm that fires again while it is already triggered only as an
+    ## 'AlarmActionTriggeredEvent', logged each time one of the alarm's actions runs, including
+    ## the repeats configured on the alarm. Add 'AlarmActionTriggeredEvent' to collect these repeat
+    ## alarm firings. vCenter logs it only for alarms that have an action configured, and it is
+    ## filtered by 'event_resource_filters' like the other alarm events.
     #
     # include_events:
-    #   - event: <EVENT_NAME_TO_INCLUDE>
+    #   - event: AlarmStatusChangedEvent
     #     excluded_messages:
-    #     - <EVENT_MESSAGE_REGEX_CORRESPONDING_TO_EVENT_NAME_TO_EXCLUDE_1>
-    #     - <EVENT_MESSAGE_REGEX_CORRESPONDING_TO_EVENT_NAME_TO_EXCLUDE_2>
+    #     - Gray to Green
+    #     - Green to Gray
+    #   - event: TaskEvent
+    #     excluded_messages:
+    #     - Initialize powering On
+    #     - Power Off virtual machine
+    #     - Power On virtual machine
+    #     - Reconfigure virtual machine
+    #     - Relocate virtual machine
+    #     - Suspend virtual machine
+    #     - Migrate virtual machine
+    #   - event: VmBeingHotMigratedEvent
+    #   - event: VmMessageEvent
+    #   - event: VmMigratedEvent
+    #   - event: VmPoweredOnEvent
+    #   - event: VmPoweredOffEvent
+    #   - event: VmReconfiguredEvent
+    #   - event: VmSuspendedEvent
+    #   - event: AlarmActionTriggeredEvent
 
     ## @param collect_tags - boolean - optional - default: false
     ## If true, the vSphere Tags will be collected.

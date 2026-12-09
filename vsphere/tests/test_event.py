@@ -625,3 +625,125 @@ def test_empty_hostname_for_events(
     )
     assert len(aggregator.events) == 1
     assert aggregator.events[0]['host'] == event_hostname
+
+
+def make_alarm_action_triggered_event(entity, datacenter_name="dc1"):
+    event = vim.event.AlarmActionTriggeredEvent()
+    event.createdTime = dt.datetime.now()
+    event.entity = vim.event.ManagedEntityEventArgument()
+    event.entity.entity = entity
+    event.entity.name = entity._moId
+    event.source = vim.event.ManagedEntityEventArgument()
+    event.source.entity = entity
+    event.source.name = entity._moId
+    event.alarm = vim.event.AlarmEventArgument()
+    event.alarm.name = "alarm1"
+    if datacenter_name is not None:
+        event.datacenter = vim.event.DatacenterEventArgument()
+        event.datacenter.name = datacenter_name
+    event.fullFormattedMessage = "Alarm 'alarm1' on {} triggered an action".format(entity._moId)
+    return event
+
+
+@pytest.mark.parametrize(
+    'entity, expected_title, expected_host, expected_tags',
+    [
+        pytest.param(
+            vim.VirtualMachine(moId="vm1"),
+            "[Action triggered] alarm1 on VM vm1",
+            "vm1",
+            ['vcenter_server:FAKE'],
+            id='vm',
+        ),
+        pytest.param(
+            vim.HostSystem(moId="host1"),
+            "[Action triggered] alarm1 on host host1",
+            "host1",
+            ['vcenter_server:FAKE'],
+            id='host',
+        ),
+        pytest.param(
+            vim.ClusterComputeResource(moId="c1"),
+            "[Action triggered] alarm1 on cluster c1",
+            "AGENT_INT_EMPTY_HOSTNAME",
+            ['vsphere_type:cluster', 'vsphere_resource:c1', 'vcenter_server:FAKE'],
+            id='cluster',
+        ),
+    ],
+)
+@pytest.mark.usefixtures('mock_type', 'mock_threadpool', 'mock_rest_api')
+def test_include_events_alarm_action_triggered(
+    aggregator, realtime_instance, dd_run_check, mock_api, entity, expected_title, expected_host, expected_tags
+):
+    realtime_instance['include_events'] = [{"event": "AlarmActionTriggeredEvent"}]
+    realtime_instance['event_resource_filters'] = ['vm', 'host', 'cluster']
+    check = VSphereCheck('vsphere', {}, [realtime_instance])
+    event = make_alarm_action_triggered_event(entity)
+    mock_api.side_effect = mock_api_with_events([event])
+
+    dd_run_check(check)
+
+    aggregator.assert_event(
+        "@@@\nAlarm 'alarm1' on {} triggered an action\n@@@".format(entity._moId),
+        count=1,
+        tags=expected_tags,
+        host=expected_host,
+        msg_title=expected_title,
+    )
+    assert len(aggregator.events) == 1
+
+
+@pytest.mark.usefixtures('mock_type', 'mock_threadpool', 'mock_rest_api')
+def test_alarm_action_triggered_shares_aggregation_key_with_status_change(
+    aggregator, realtime_instance, dd_run_check, mock_api
+):
+    # Repeated alarm actions must be grouped with the status change that triggered the alarm
+    realtime_instance['include_events'] = [
+        {"event": "AlarmStatusChangedEvent"},
+        {"event": "AlarmActionTriggeredEvent"},
+    ]
+    check = VSphereCheck('vsphere', {}, [realtime_instance])
+    status_event = vim.event.AlarmStatusChangedEvent()
+    status_event.createdTime = dt.datetime.now()
+    status_event.entity = vim.event.ManagedEntityEventArgument()
+    status_event.entity.entity = vim.VirtualMachine(moId="vm1")
+    status_event.entity.name = "vm1"
+    status_event.alarm = vim.event.AlarmEventArgument()
+    status_event.alarm.name = "alarm1"
+    setattr(status_event, 'from', 'green')
+    status_event.to = 'red'
+    status_event.datacenter = vim.event.DatacenterEventArgument()
+    status_event.datacenter.name = "dc1"
+    status_event.fullFormattedMessage = "Green to Red"
+    action_event = make_alarm_action_triggered_event(vim.VirtualMachine(moId="vm1"))
+    mock_api.side_effect = mock_api_with_events([status_event, action_event, action_event])
+
+    dd_run_check(check)
+
+    assert len(aggregator.events) == 3
+    assert {e['event_object'] for e in aggregator.events} == {'h:7b11e3d1b4|dc:66a9ee1b16|a:73e47c07e2'}
+
+
+@pytest.mark.usefixtures('mock_type', 'mock_threadpool', 'mock_rest_api')
+def test_alarm_action_triggered_without_datacenter(aggregator, realtime_instance, dd_run_check, mock_api):
+    realtime_instance['include_events'] = [{"event": "AlarmActionTriggeredEvent"}]
+    check = VSphereCheck('vsphere', {}, [realtime_instance])
+    event = make_alarm_action_triggered_event(vim.VirtualMachine(moId="vm1"), datacenter_name=None)
+    mock_api.side_effect = mock_api_with_events([event])
+
+    dd_run_check(check)
+
+    assert len(aggregator.events) == 1
+    assert aggregator.events[0]['msg_title'] == "[Action triggered] alarm1 on VM vm1"
+    assert 'event_object' not in aggregator.events[0]
+
+
+@pytest.mark.usefixtures('mock_type', 'mock_threadpool', 'mock_rest_api')
+def test_alarm_action_triggered_not_collected_by_default(aggregator, realtime_instance, dd_run_check, mock_api):
+    check = VSphereCheck('vsphere', {}, [realtime_instance])
+    event = make_alarm_action_triggered_event(vim.VirtualMachine(moId="vm1"))
+    mock_api.side_effect = mock_api_with_events([event])
+
+    dd_run_check(check)
+
+    assert len(aggregator.events) == 0
