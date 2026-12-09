@@ -1,0 +1,1 @@
+Add opt-in HADR monitoring with the `hadr` option: the `hadr_role` tag, the `ibm_db2.hadr.log_gap` metric, the `ibm_db2.hadr.status` service check, and an `OK` `ibm_db2.can_connect` for standbys that reject connections.

@@ -77,3 +77,7 @@ TABLESPACE = [
     'ibm_db2.tablespace.used',
     'ibm_db2.tablespace.utilized',
 ]
+
+HADR = [
+    'ibm_db2.hadr.log_gap',
+]

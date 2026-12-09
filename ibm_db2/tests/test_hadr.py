@@ -23,6 +23,7 @@ from xml.etree import ElementTree
 import ibm_db
 import pytest
 
+from datadog_checks.base import AgentCheck
 from datadog_checks.base.stubs.aggregator import AggregatorStub
 from datadog_checks.dev import WaitFor, docker_run
 from datadog_checks.dev.conditions import CheckDockerLogs
@@ -120,6 +121,24 @@ def hadr_hosts(tmp_path_factory: pytest.TempPathFactory) -> Iterator[list[str]]:
         ElementTree.ElementTree(config).write(driver_path / 'db2dsdriver.cfg', encoding='utf-8')
         with EnvVars({'DB2DSDRIVER_CFG_PATH': str(driver_path)}):
             yield hosts
+
+
+def test_hadr_role_and_health(dd_run_check, instance: dict, aggregator: AggregatorStub, hadr_hosts: list[str]):
+    """With `hadr` enabled, each server of a readable pair reports its own role and its log-shipping channel."""
+    # Runs before the takeover test, so the first host is still the primary.
+    for host, role, standby_id in zip(hadr_hosts, ('primary', 'standby'), (1, 0)):
+        aggregator.reset()
+        check = IbmDb2Check('ibm_db2', {}, [{**instance, 'host': host, 'port': 50000, 'hadr': {'enabled': True}}])
+        dd_run_check(check)
+
+        tags = [f'hadr_role:{role}', 'db:datadog']
+        aggregator.assert_service_check('ibm_db2.can_connect', AgentCheck.OK, count=1)
+        aggregator.assert_metric_has_tag('ibm_db2.connection.active', f'hadr_role:{role}')
+        aggregator.assert_metric_has_tag('ibm_db2.hadr.log_gap', f'standby_id:{standby_id}', count=1)
+        aggregator.assert_metric_has_tag('ibm_db2.hadr.log_gap', f'hadr_role:{role}', count=1)
+        [status] = aggregator.service_checks('ibm_db2.hadr.status')
+        assert status.status == AgentCheck.OK
+        assert {*tags, f'standby_id:{standby_id}'} <= set(status.tags)
 
 
 def test_fixed_server_takeover(instance: dict, aggregator: AggregatorStub, hadr_hosts: list[str]):

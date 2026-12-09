@@ -156,6 +156,26 @@ files:
               default: 10
               example: 10
 
+      - name: hadr
+        description: |
+          Configure monitoring of a server that belongs to a high availability disaster recovery (HADR) pair.
+        fleet_configurable: true
+        options:
+          - name: enabled
+            description: |
+              Enable HADR monitoring. Disabled by default. When enabled, the check:
+
+              - Tags metrics and service checks with the server's current HADR role, `hadr_role`.
+              - Reports the `ibm_db2.hadr.log_gap` metric and the `ibm_db2.hadr.status` service check
+                from `MON_GET_HADR`, which requires `EXECUTE` on `SYSPROC.MON_GET_HADR`.
+              - Reports `ibm_db2.can_connect` as `OK` on an HADR standby that rejects connections because
+                reads on standby are disabled (SQL1776N reason code 1). No other data is collected from it.
+            fleet_configurable: true
+            value:
+              type: boolean
+              example: false
+              display_default: false
+
       - template: instances/db
         overrides:
           custom_queries.description: |

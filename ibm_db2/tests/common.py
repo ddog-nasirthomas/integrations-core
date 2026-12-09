@@ -14,6 +14,7 @@ DB = 'datadog'
 USERNAME = 'db2inst1'
 PASSWORD = 'db2inst1-pwd'
 DB2_VERSION = os.getenv('DB2_VERSION')
+DB2_HADR_READS_OFF = os.getenv('DB2_HADR_READS_OFF') == 'true'
 
 CONFIG = {
     'db': DB,

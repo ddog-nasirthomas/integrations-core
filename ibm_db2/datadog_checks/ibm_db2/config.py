@@ -49,6 +49,15 @@ def build_config(check: IbmDb2Check) -> InstanceConfig:
             **{key: value for key, value in query_activity.items() if value is not None},
         }
 
+    hadr = instance.get('hadr')
+    if hadr is None:
+        hadr = {}
+    if isinstance(hadr, Mapping):
+        args['hadr'] = {
+            'enabled': False,
+            **{key: value for key, value in hadr.items() if value is not None},
+        }
+
     custom_queries = list(instance.get('custom_queries', []))
     use_global_custom_queries = instance.get('use_global_custom_queries', True)
     if use_global_custom_queries == 'extend':
