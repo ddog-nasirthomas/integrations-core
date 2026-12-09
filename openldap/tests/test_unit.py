@@ -7,7 +7,9 @@ import os
 import ldap3
 import pytest
 
+from datadog_checks.base import ConfigurationError
 from datadog_checks.base.errors import CheckException
+from datadog_checks.openldap import OpenLDAP
 
 from .common import HERE
 
@@ -250,6 +252,101 @@ def test__perform_custom_queries(check, mocker):
     conn_mock.rebind.assert_called_once_with(user="user2", password="pass2", authentication=ldap3.SIMPLE)
     conn_mock.search.assert_called_once_with("base", "filter", search_scope=ldap3.SUBTREE, attributes=["*"])
     log_mock.error.assert_not_called()  # No error logged
+
+
+SASL_EXTERNAL_CONNECTION_KWARGS = {
+    "authentication": ldap3.SASL,
+    "sasl_mechanism": ldap3.EXTERNAL,
+    "sasl_credentials": "",
+    "collect_usage": True,
+}
+
+
+@pytest.mark.parametrize(
+    "instance_options,expected_args,expected_kwargs,expected_warnings",
+    [
+        pytest.param(
+            {"username": "user", "password": "pass"},
+            ("user", "pass"),
+            {"collect_usage": True},
+            0,
+            id="simple bind",
+        ),
+        pytest.param({"sasl_mechanism": "external"}, (), SASL_EXTERNAL_CONNECTION_KWARGS, 0, id="sasl external"),
+        pytest.param(
+            {"sasl_mechanism": "EXTERNAL", "username": "user", "password": "pass"},
+            (),
+            SASL_EXTERNAL_CONNECTION_KWARGS,
+            1,
+            id="sasl external ignores credentials",
+        ),
+    ],
+)
+def test_bind_authentication(dd_run_check, mocker, instance_options, expected_args, expected_kwargs, expected_warnings):
+    check = OpenLDAP("openldap", {}, [dict({"url": "fake_server"}, **instance_options)])
+    server_mock = ldap3.Server("fake_server")
+    conn_mock = ldap3.Connection(server_mock, client_strategy=ldap3.MOCK_SYNC, collect_usage=True)
+    conn_mock.usage.last_received_time = datetime.datetime.utcnow()
+    mocker.patch("datadog_checks.openldap.openldap.ldap3.Server", return_value=server_mock)
+    connection_mock = mocker.patch("datadog_checks.openldap.openldap.ldap3.Connection", return_value=conn_mock)
+
+    dd_run_check(check)
+
+    connection_mock.assert_called_once_with(server_mock, *expected_args, **expected_kwargs)
+    assert len(check.warnings) == expected_warnings
+
+
+@pytest.mark.parametrize(
+    "sasl_mechanism,expected",
+    [
+        pytest.param(None, None, id="unset"),
+        pytest.param("", None, id="empty"),
+        pytest.param("EXTERNAL", ldap3.EXTERNAL, id="upper case"),
+        pytest.param("external", ldap3.EXTERNAL, id="lower case"),
+    ],
+)
+def test__get_sasl_mechanism(check, sasl_mechanism, expected):
+    assert check._get_sasl_mechanism({"url": "foo", "sasl_mechanism": sasl_mechanism}) == expected
+
+
+def test__get_sasl_mechanism_unsupported(check):
+    with pytest.raises(ConfigurationError, match="Unsupported `sasl_mechanism` `PLAIN`"):
+        check._get_sasl_mechanism({"url": "foo", "sasl_mechanism": "PLAIN"})
+
+
+@pytest.mark.parametrize(
+    "query_options,expected_rebind",
+    [
+        pytest.param(
+            {},
+            {"authentication": ldap3.SASL, "sasl_mechanism": ldap3.EXTERNAL, "sasl_credentials": ""},
+            id="reuses sasl external",
+        ),
+        pytest.param(
+            {"username": "user2", "password": "pass2"},
+            {"user": "user2", "password": "pass2", "authentication": ldap3.SIMPLE},
+            id="query username",
+        ),
+        pytest.param(
+            {"username": ""},
+            {"user": None, "password": None, "authentication": ldap3.ANONYMOUS},
+            id="query anonymous",
+        ),
+    ],
+)
+def test_custom_query_rebind_with_sasl_external(check, mocker, query_options, expected_rebind):
+    query = dict({"name": "name", "search_base": "base", "search_filter": "filter"}, **query_options)
+    instance = {"url": "url", "sasl_mechanism": "EXTERNAL", "custom_queries": [query]}
+    conn_mock = mocker.MagicMock()
+    conn_mock.rebind.return_value = True
+    conn_mock.entries = []
+    mocker.patch.object(check, "_get_query_time", return_value=0.1)
+
+    _, _, _, _, queries, tags = check._get_instance_params(instance)
+    check._perform_custom_queries(conn_mock, queries, tags, instance)
+
+    conn_mock.rebind.assert_called_once_with(**expected_rebind)
+    conn_mock.search.assert_called_once_with("base", "filter", search_scope=ldap3.SUBTREE, attributes=None)
 
 
 @pytest.mark.parametrize(

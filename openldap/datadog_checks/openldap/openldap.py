@@ -31,11 +31,30 @@ class OpenLDAP(AgentCheck):
     TIME_METRICS_DN = 'cn=time,cn=monitor'
     WAITERS_METRICS_DN = 'cn=waiters,cn=monitor'
 
+    SUPPORTED_SASL_MECHANISMS = (ldap3.EXTERNAL,)
+    # slapd answers an EXTERNAL bind without an initial response with `saslBindInProgress`, so always send an
+    # empty one: the server then takes the identity from the TLS client certificate or the ldapi peer credentials.
+    SASL_EXTERNAL_CREDENTIALS = ''
+
     def check(self, instance):
         url, username, password, ssl_params, custom_queries, tags = self._get_instance_params(instance)
+        sasl_mechanism = self._get_sasl_mechanism(instance)
 
         server = ldap3.Server(url, tls=self._get_tls_object(ssl_params))
-        conn = ldap3.Connection(server, username, password, collect_usage=True)
+        if sasl_mechanism:
+            if username or password:
+                self.warning(
+                    "`username` and `password` are ignored when `sasl_mechanism` is set to `%s`", sasl_mechanism
+                )
+            conn = ldap3.Connection(
+                server,
+                authentication=ldap3.SASL,
+                sasl_mechanism=sasl_mechanism,
+                sasl_credentials=self.SASL_EXTERNAL_CREDENTIALS,
+                collect_usage=True,
+            )
+        else:
+            conn = ldap3.Connection(server, username, password, collect_usage=True)
 
         # Try binding to the server
         try:
@@ -123,6 +142,23 @@ class OpenLDAP(AgentCheck):
 
         return url, username, password, ssl_params, custom_queries, tags
 
+    @classmethod
+    def _get_sasl_mechanism(cls, instance: dict) -> str | None:
+        """
+        Return the SASL mechanism to bind with, or None for a simple or anonymous bind.
+        """
+        sasl_mechanism = instance.get("sasl_mechanism")
+        if not sasl_mechanism:
+            return None
+        sasl_mechanism = str(sasl_mechanism).upper()
+        if sasl_mechanism not in cls.SUPPORTED_SASL_MECHANISMS:
+            raise ConfigurationError(
+                "Unsupported `sasl_mechanism` `{}`, supported values: {}".format(
+                    instance.get("sasl_mechanism"), ", ".join(cls.SUPPORTED_SASL_MECHANISMS)
+                )
+            )
+        return sasl_mechanism
+
     def _collect_monitor_metrics(self, conn, tags):
         """
         Collect metrics from the monitor backend
@@ -147,6 +183,7 @@ class OpenLDAP(AgentCheck):
         """
         Perform custom queries to collect additional metrics like number of result and duration of the query
         """
+        sasl_mechanism = self._get_sasl_mechanism(instance)
         for query in custom_queries:
             name = query.get("name")
             if name is None:
@@ -183,11 +220,19 @@ class OpenLDAP(AgentCheck):
                 password = instance.get("password")
 
             try:
-                # Rebind with different credentials
-                auth_method = ldap3.SIMPLE if username else ldap3.ANONYMOUS
-                if username is None:
-                    conn.user = None
-                res = conn.rebind(user=username, password=password, authentication=auth_method)
+                if sasl_mechanism and "username" not in query:
+                    # Reuse the SASL identity of the monitor backend bind
+                    res = conn.rebind(
+                        authentication=ldap3.SASL,
+                        sasl_mechanism=sasl_mechanism,
+                        sasl_credentials=self.SASL_EXTERNAL_CREDENTIALS,
+                    )
+                else:
+                    # Rebind with different credentials
+                    auth_method = ldap3.SIMPLE if username else ldap3.ANONYMOUS
+                    if username is None:
+                        conn.user = None
+                    res = conn.rebind(user=username, password=password, authentication=auth_method)
                 if not res:
                     raise ldap3.core.exceptions.LDAPBindError("Error binding to server: {}".format(conn.result))
             except ldap3.core.exceptions.LDAPBindError:

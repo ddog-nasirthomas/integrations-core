@@ -7,6 +7,7 @@ import ldap3
 import pytest
 
 from datadog_checks.base.utils.platform import Platform
+from datadog_checks.openldap import OpenLDAP
 
 from .common import _check
 
@@ -31,6 +32,18 @@ def test_check_ssl(aggregator, check, instance_ssl):
     # Should work now
     check.check(instance_ssl)
     aggregator.assert_service_check("openldap.can_connect", check.OK, tags=tags)
+
+
+@pytest.mark.usefixtures('dd_environment')
+def test_check_sasl_external(aggregator, dd_run_check, instance_sasl_external):
+    check = OpenLDAP('openldap', {}, [instance_sasl_external])
+    tags = ["url:{}".format(instance_sasl_external["url"]), "test:integration"]
+
+    dd_run_check(check)
+
+    _check(aggregator, check, tags)
+    # The monitor database is not readable anonymously, so entries prove the custom query rebound with SASL EXTERNAL
+    assert all(m.value > 0 for m in aggregator.metrics("openldap.query.entries"))
 
 
 @pytest.mark.usefixtures('dd_environment')

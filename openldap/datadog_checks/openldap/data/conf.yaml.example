@@ -29,6 +29,20 @@ instances:
     #
     # password: <PASSWORD>
 
+    ## @param sasl_mechanism - string - optional
+    ## The SASL mechanism used to bind to the server instead of a simple bind with `username` and `password`.
+    ## The only supported value is `EXTERNAL`, where the server takes the identity of the Agent from the
+    ## connection:
+    ## * With an `ldaps` URL, the identity is the subject of the client certificate set with
+    ##   `ssl_cert` and `ssl_key`. The server must request client certificates (`TLSVerifyClient`).
+    ## * With an `ldapi` URL, the identity is the user and group the Agent process runs as.
+    ##
+    ## When set, `username` and `password` are ignored for this bind. Custom queries that do not set their own
+    ## `username` also bind with this mechanism.
+    ## If not set, the check performs a simple bind, or an anonymous bind when `username` is not set.
+    #
+    # sasl_mechanism: EXTERNAL
+
     ## @param ssl_verify - boolean - optional - default: true
     ## Whether or not to perform server certificate validation.
     #

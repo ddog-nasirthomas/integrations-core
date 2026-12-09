@@ -18,6 +18,14 @@ DEFAULT_INSTANCE = {
     'tags': ['test:integration'],
 }
 
+CERTS_DIR = os.path.join(HERE, 'compose', 'certs')
+# Where `CERTS_DIR` is mounted in the Agent container for E2E tests
+E2E_CERTS_DIR = '/opt/openldap-certs'
+# The server maps the client certificate subject `cn=datadog-agent,o=datadog test` to this DN with
+# `olcAuthzRegexp` and grants it read access to the monitor database, see `compose/initdb.d/`.
+SASL_EXTERNAL_DN = 'cn=datadog-agent,dc=example,dc=org'
+LDAPS_URL = 'ldaps://{}:1636'.format(HOST)
+
 
 def _check(aggregator, check, tags):
     aggregator.assert_service_check("openldap.can_connect", check.OK, tags=tags)

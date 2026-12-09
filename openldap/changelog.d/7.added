@@ -1,0 +1,1 @@
+Add the `sasl_mechanism` option to authenticate with SASL EXTERNAL using a client certificate or the ldapi peer credentials.
