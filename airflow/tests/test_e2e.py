@@ -4,8 +4,10 @@
 import pytest
 
 from datadog_checks.base import AgentCheck
+from datadog_checks.dev.utils import get_metadata_metrics
 
 from . import common
+from .common import WORKLOAD_DAG_ID, WORKLOAD_TASK_ID
 
 
 @pytest.mark.e2e
@@ -24,10 +26,16 @@ def assert_service_checks(aggregator):
     aggregator.assert_service_check('airflow.healthy', AgentCheck.OK, tags=tags, count=1)
     aggregator.assert_metric('airflow.healthy', 1, tags=tags, count=1)
 
+    # The environment keeps the workload DAG's `sleep` task running
     aggregator.assert_metric('airflow.dag.task.total_running', tags=tags, count=1)
+    assert aggregator.metrics('airflow.dag.task.total_running')[0].value >= 1
     aggregator.assert_metric(
         'airflow.dag.task.ongoing_duration',
-        count=0,
+        tags=tags + ['dag_id:{}'.format(WORKLOAD_DAG_ID), 'task_id:{}'.format(WORKLOAD_TASK_ID)],
+        at_least=1,
     )
 
     aggregator.assert_all_metrics_covered()
+    # metadata.csv lists `airflow.can_connect` and `airflow.healthy` as `count`, but the check submits
+    # them as gauges, so only metric names are compared.
+    aggregator.assert_metrics_using_metadata(get_metadata_metrics(), check_metric_type=False)

@@ -6,13 +6,17 @@ import os
 from os import path
 
 import pytest
+import requests
 
-from datadog_checks.dev import TempDir, docker_run
-from datadog_checks.dev.conditions import CheckEndpoints
+from datadog_checks.dev import TempDir, docker_run, run_command
+from datadog_checks.dev.conditions import CheckEndpoints, WaitFor
 
-from .common import URL
+from .common import IS_AIRFLOW_2, PASSWORD, URL, USERNAME, WORKLOAD_DAG_ID
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+API_URL = URL + ('/api/v1' if IS_AIRFLOW_2 else '/api/v2')
+HEALTH_URL = API_URL + ('/health' if IS_AIRFLOW_2 else '/monitor/health')
 
 
 def get_readme_mappings():
@@ -29,6 +33,49 @@ def read_fixture_file(fname):
         return json.loads(f.read())
 
 
+def api_auth() -> dict:
+    """Request arguments that authenticate against the REST API of the running Airflow version."""
+    if IS_AIRFLOW_2:
+        return {'auth': (USERNAME, PASSWORD)}
+
+    response = requests.post(URL + '/auth/token', json={'username': USERNAME, 'password': PASSWORD}, timeout=10)
+    response.raise_for_status()
+    return {'headers': {'Authorization': 'Bearer {}'.format(response.json()['access_token'])}}
+
+
+def components_healthy() -> bool:
+    """The check reports `airflow.healthy` only when both the metadatabase and the scheduler are healthy."""
+    response = requests.get(HEALTH_URL, timeout=10)
+    response.raise_for_status()
+    health = response.json()
+    return all(health.get(component, {}).get('status') == 'healthy' for component in ('metadatabase', 'scheduler'))
+
+
+def dag_registered() -> bool:
+    response = requests.get('{}/dags/{}'.format(API_URL, WORKLOAD_DAG_ID), timeout=10, **api_auth())
+    return response.status_code == 200
+
+
+def airflow_cli(*args: str):
+    run_command(['docker', 'exec', 'airflow-server', 'airflow', *args], capture=True, check=True)
+
+
+def start_workload():
+    airflow_cli('dags', 'unpause', WORKLOAD_DAG_ID)
+    airflow_cli('dags', 'trigger', WORKLOAD_DAG_ID)
+
+
+def task_running() -> bool:
+    response = requests.get(
+        '{}/dags/{}/dagRuns/~/taskInstances'.format(API_URL, WORKLOAD_DAG_ID),
+        params={'state': 'running'},
+        timeout=10,
+        **api_auth(),
+    )
+    response.raise_for_status()
+    return response.json().get('total_entries', 0) >= 1
+
+
 @pytest.fixture(scope='session')
 def dd_environment(instance):
     datadog_config = """
@@ -41,7 +88,13 @@ dogstatsd_metrics_stats_enable: true
         with docker_run(
             os.path.join(HERE, 'compose', 'docker-compose.yaml'),
             build=True,
-            conditions=[CheckEndpoints(URL + "/api/v1/health", attempts=120)],
+            conditions=[
+                CheckEndpoints(HEALTH_URL, attempts=120),
+                WaitFor(components_healthy, attempts=120),
+                WaitFor(dag_registered, attempts=120),
+                start_workload,
+                WaitFor(task_running, attempts=120, wait=2),
+            ],
         ):
             yield (
                 instance,
@@ -53,7 +106,7 @@ dogstatsd_metrics_stats_enable: true
 
 @pytest.fixture(scope='session')
 def instance():
-    return {'url': URL, 'username': 'airflow', 'password': 'airflow'}
+    return {'url': URL, 'username': USERNAME, 'password': PASSWORD}
 
 
 @pytest.fixture

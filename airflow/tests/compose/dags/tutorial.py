@@ -3,11 +3,14 @@ from datetime import timedelta
 
 import pendulum
 
-# The DAG object; we'll need this to instantiate a DAG
-from airflow.models.dag import DAG
-
-# Operators; we need this to operate!
-from airflow.operators.bash import BashOperator
+try:
+    # Airflow 3: Task SDK and standard provider
+    from airflow.providers.standard.operators.bash import BashOperator
+    from airflow.sdk import DAG
+except ImportError:
+    # Airflow 2
+    from airflow.models.dag import DAG
+    from airflow.operators.bash import BashOperator
 
 with DAG(
     "tutorial",
@@ -34,8 +37,10 @@ with DAG(
         # 'trigger_rule': 'all_success'
     },
     description="A simple tutorial DAG",
-    schedule=timedelta(days=1),
-    start_date=pendulum.now('UTC'),
+    # Runs are triggered only by the test environment. A fixed start date keeps a manually
+    # triggered run schedulable after the file is re-parsed.
+    schedule=None,
+    start_date=pendulum.datetime(2024, 1, 1, tz='UTC'),
     catchup=False,
     tags=["example"],
 ) as dag:

@@ -11,6 +11,16 @@ HOST = get_docker_hostname()
 URL = 'http://{}:8080'.format(HOST)
 
 AIRFLOW_VERSION = os.getenv('AIRFLOW_VERSION')
+# Every other value, including `latest`, runs Airflow 3
+IS_AIRFLOW_2 = (AIRFLOW_VERSION or '').startswith('2.')
+
+USERNAME = 'airflow'
+PASSWORD = 'airflow'
+
+# DAG mounted from compose/dags and triggered by the environment. Its `sleep` task keeps running
+# for the whole session.
+WORKLOAD_DAG_ID = 'tutorial'
+WORKLOAD_TASK_ID = 'sleep'
 
 INSTANCE = {'url': URL, 'tags': ['key:my-tag'], 'username': 'airflow', 'password': 'airflow'}
 

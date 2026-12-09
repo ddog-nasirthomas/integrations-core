@@ -46,7 +46,10 @@ init_config:
 instances:
 
     ## @param url - string - required
-    ## The URL used to connect to the Airflow instance (use the Airflow web server REST API endpoint).
+    ## The URL used to connect to the Airflow instance: the Airflow 3 API server, or the Airflow 2 web server
+    ## REST API endpoint.
+    ##
+    ## On Airflow 3, `username` and `password` are exchanged for a JWT used to list running task instances.
     #
   - url: <URL>
 
