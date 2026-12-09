@@ -14,7 +14,9 @@ services:
       - LDAP_ENABLE_TLS=yes
       - LDAP_TLS_CERT_FILE=/opt/bitnami/openldap/certs/server.crt
       - LDAP_TLS_KEY_FILE=/opt/bitnami/openldap/certs/server.key
-      - LDAP_TLS_CA_FILE=/opt/bitnami/openldap/certs/server_ca.crt
+      - LDAP_TLS_CA_FILE=/opt/bitnami/openldap/certs/ca_bundle.crt
     volumes:
       - ${HOST_SOCKET_DIR}:/var/run/slapd/
       - ${OPENLDAP_CERTS_DIR}:/opt/bitnami/openldap/certs
+      # Enables SASL EXTERNAL with the client certificate, see the script for details
+      - ./initdb.d:/docker-entrypoint-initdb.d:ro
