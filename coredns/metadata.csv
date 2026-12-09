@@ -79,6 +79,8 @@ coredns.grpc.response_rcode_count.count,count,,,,[OpenMetrics V2] Count of RCODE
 coredns.health_request_duration.bucket,count,,,,[OpenMetrics V2] Sample for the histogram of the time (in seconds) each request took.,-1,coredns,health req duration count,
 coredns.health_request_duration.count,count,,,,[OpenMetrics V1 and V2] Count for the histogram of the time (in seconds) each request took.,-1,coredns,health req duration count,
 coredns.health_request_duration.sum,count,,,,[OpenMetrics V1 and V2] Sum for the histogram of the time (in seconds) each request took.,-1,coredns,health req duration count,
+coredns.health_request_failure_count,count,,,,[OpenMetrics V1] Number of times the self health check failed.,-1,coredns,health req failures,
+coredns.health_request_failure_count.count,count,,,,[OpenMetrics V2] Number of times the self health check failed.,-1,coredns,health req failures,
 coredns.hosts.entries_count,gauge,,,,[OpenMetrics V1 and V2] The combined number of entries in hosts and Corefile.,0,coredns,host entry,
 coredns.hosts.reload_timestamp,gauge,,second,,[OpenMetrics V1 and V2] The timestamp of the last reload of hosts file.,0,coredns,host reload ts,
 coredns.panic_count.count,count,,entry,,[OpenMetrics V1 and V2],1,coredns,total number of panics,
