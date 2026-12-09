@@ -39,6 +39,28 @@ def status_to_service_check(db_status):
     return DB_STATUS_MAP.get(db_status, ServiceCheck.UNKNOWN)
 
 
+# An HADR standby without reads on standby rejects clients with SQL1776N reason code 1.
+# https://www.ibm.com/support/pages/node/393407
+HADR_STANDBY_REJECTION = re.compile(r'SQL1776N\b.*\breason code\s*=\s*"1"', re.IGNORECASE | re.DOTALL)
+
+# https://ibm.github.io/db2-hadr-wiki/hadrMonitoring.html
+HADR_WARNING_STATES = frozenset(('LOCAL_CATCHUP', 'REMOTE_CATCHUP_PENDING', 'REMOTE_CATCHUP', 'DISCONNECTED_PEER'))
+
+
+def is_hadr_standby_rejection(message: str) -> bool:
+    return HADR_STANDBY_REJECTION.search(message) is not None
+
+
+def hadr_status_to_service_check(state: str | None, connect_status: str | None) -> int:
+    if state == 'DISCONNECTED' or connect_status == 'DISCONNECTED':
+        return ServiceCheck.CRITICAL
+    if connect_status == 'CONGESTED' or state in HADR_WARNING_STATES:
+        return ServiceCheck.WARNING
+    if state == 'PEER' and connect_status == 'CONNECTED':
+        return ServiceCheck.OK
+    return ServiceCheck.UNKNOWN
+
+
 def get_version(connection):
     return ibm_db.get_db_info(connection, ibm_db.SQL_DBMS_VER)
 

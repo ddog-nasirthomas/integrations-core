@@ -9,13 +9,14 @@ import mock
 import pytest
 from cachetools import TTLCache
 
-from datadog_checks.base import ConfigurationError
+from datadog_checks.base import AgentCheck, ConfigurationError
 from datadog_checks.base.stubs.aggregator import AggregatorStub
 from datadog_checks.base.utils.db.health import HealthEvent, HealthStatus
 from datadog_checks.base.utils.db.query_metrics import ObfuscationResult
-from datadog_checks.ibm_db2 import IbmDb2Check, query_metrics
+from datadog_checks.dev.utils import get_metadata_metrics
+from datadog_checks.ibm_db2 import IbmDb2Check, queries, query_metrics
 from datadog_checks.ibm_db2.connection import Db2ConnectionError, get_connection_data
-from datadog_checks.ibm_db2.utils import scrub_connection_string
+from datadog_checks.ibm_db2.utils import hadr_status_to_service_check, scrub_connection_string
 
 pytestmark = pytest.mark.unit
 
@@ -663,3 +664,161 @@ def test_query_activity_invalid_interval(instance: dict, interval: object):
     instance['query_activity'] = {'enabled': True, 'collection_interval': interval}
     with pytest.raises(ConfigurationError):
         IbmDb2Check('ibm_db2', {}, [instance])
+
+
+# Captured from ibm_db 3.2.6 connecting to an HADR standby without reads on standby.
+HADR_STANDBY_REJECTION = (
+    '[IBM][CLI Driver] SQL1776N  The command cannot be issued on an HADR database. Reason code = "1". SQLCODE=-1776'
+)
+# Captured `MON_GET_HADR` row of an HADR primary in peer state, under write load.
+HADR_PRIMARY_ROW = {
+    'hadr_role': 'PRIMARY',
+    'standby_id': 1,
+    'hadr_state': 'PEER',
+    'hadr_syncmode': 'SYNC',
+    'hadr_connect_status': 'CONNECTED',
+    'hadr_log_gap': 340,
+}
+
+
+def _hadr_check(instance: dict, hadr_rows: list[dict]) -> IbmDb2Check:
+    """A connected check whose `MON_GET_HADR` query returns `hadr_rows` and whose instance query returns one row."""
+    instance['hadr'] = {'enabled': True}
+    check = IbmDb2Check('ibm_db2', {}, [instance])
+    check._connection.conn = mock.MagicMock()
+    results = {queries.HADR_TABLE: hadr_rows, queries.INSTANCE_TABLE: [{'total_connections': 1}]}
+    check._connection.iter_rows = mock.Mock(side_effect=lambda query, method: iter(results.get(query, [])))
+    return check
+
+
+@pytest.mark.parametrize(
+    'hadr, message, status, role_tag',
+    [
+        pytest.param({'enabled': True}, HADR_STANDBY_REJECTION, AgentCheck.OK, True, id='standby'),
+        pytest.param(None, HADR_STANDBY_REJECTION, AgentCheck.CRITICAL, False, id='hadr disabled'),
+        pytest.param(
+            {'enabled': True},
+            HADR_STANDBY_REJECTION.replace('Reason code = "1"', 'Reason code = "4"'),
+            AgentCheck.CRITICAL,
+            False,
+            id='replay-only window',
+        ),
+    ],
+)
+def test_hadr_standby_rejection(
+    dd_run_check,
+    aggregator: AggregatorStub,
+    instance: dict,
+    hadr: dict | None,
+    message: str,
+    status: int,
+    role_tag: bool,
+):
+    """Only with `hadr` enabled is a reason-code-1 rejection a healthy standby; nothing else is collected."""
+    if hadr is not None:
+        instance['hadr'] = hadr
+    check = IbmDb2Check('ibm_db2', {}, [instance])
+    check._query_methods = (mock.Mock(),)
+
+    with mock.patch('ibm_db.connect', side_effect=Exception(message)):
+        dd_run_check(check)
+
+    aggregator.assert_service_check(IbmDb2Check.SERVICE_CHECK_CONNECT, status, count=1)
+    [service_check] = aggregator.service_checks(IbmDb2Check.SERVICE_CHECK_CONNECT)
+    assert ('hadr_role:standby' in service_check.tags) is role_tag
+    check._query_methods[0].assert_not_called()
+    assert not aggregator.metric_names
+
+
+def test_hadr_primary_and_takeover(dd_run_check, aggregator: AggregatorStub, instance: dict):
+    """Submissions carry the current role, and a takeover replaces it rather than adding a second role."""
+    check = _hadr_check(instance, [HADR_PRIMARY_ROW])
+    check._query_methods = (check._metrics.query_instance,)
+    expected_tags = ['foo:bar', 'db:datadog', 'database_hostname:{}'.format(check.reported_hostname)]
+    expected_tags.append('database_instance:{}'.format(check.database_identifier))
+
+    dd_run_check(check)
+
+    primary_tags = expected_tags + ['hadr_role:primary']
+    aggregator.assert_service_check(IbmDb2Check.SERVICE_CHECK_CONNECT, AgentCheck.OK, tags=primary_tags, count=1)
+    aggregator.assert_metric('ibm_db2.connection.active', value=1, tags=primary_tags, count=1)
+    aggregator.assert_metric('ibm_db2.hadr.log_gap', value=340, tags=primary_tags + ['standby_id:1'], count=1)
+    aggregator.assert_service_check(
+        IbmDb2Check.SERVICE_CHECK_HADR_STATUS, AgentCheck.OK, tags=primary_tags + ['standby_id:1'], count=1
+    )
+    aggregator.assert_all_metrics_covered()
+    aggregator.assert_metrics_using_metadata(get_metadata_metrics(), check_submission_type=True)
+
+    aggregator.reset()
+    standby_row = {**HADR_PRIMARY_ROW, 'hadr_role': 'STANDBY', 'standby_id': 0, 'hadr_state': 'REMOTE_CATCHUP'}
+    check._connection.iter_rows.side_effect = lambda query, method: iter(
+        {queries.HADR_TABLE: [standby_row], queries.INSTANCE_TABLE: [{'total_connections': 1}]}[query]
+    )
+    dd_run_check(check)
+
+    standby_tags = expected_tags + ['hadr_role:standby']
+    aggregator.assert_service_check(IbmDb2Check.SERVICE_CHECK_CONNECT, AgentCheck.OK, tags=standby_tags, count=1)
+    aggregator.assert_metric('ibm_db2.connection.active', tags=standby_tags, count=1)
+    aggregator.assert_metric('ibm_db2.hadr.log_gap', tags=standby_tags + ['standby_id:0'], count=1)
+    aggregator.assert_service_check(
+        IbmDb2Check.SERVICE_CHECK_HADR_STATUS,
+        AgentCheck.WARNING,
+        tags=standby_tags + ['standby_id:0'],
+        message='HADR state: REMOTE_CATCHUP, connect status: CONNECTED, sync mode: SYNC',
+        count=1,
+    )
+
+
+def test_hadr_query_error_keeps_core_metrics(dd_run_check, aggregator: AggregatorStub, instance: dict):
+    """Without access to `MON_GET_HADR`, the role is left off and the other collectors still report."""
+    check = _hadr_check(instance, [])
+    check._query_methods = (check._metrics.query_instance,)
+    check._metrics.query_hadr = mock.Mock(side_effect=Exception('not authorized'))
+
+    dd_run_check(check)
+
+    aggregator.assert_metric('ibm_db2.connection.active', value=1, count=1)
+    for metric in aggregator.metrics('ibm_db2.connection.active'):
+        assert not any(tag.startswith('hadr_role:') for tag in metric.tags)
+    assert not aggregator.metrics('ibm_db2.hadr.log_gap')
+    assert not aggregator.service_checks(IbmDb2Check.SERVICE_CHECK_HADR_STATUS)
+
+
+@pytest.mark.parametrize('successful_queries', [0, 1], ids=['during HADR query', 'during a collector'])
+def test_hadr_demoted_during_run(dd_run_check, aggregator: AggregatorStub, instance: dict, successful_queries: int):
+    """A primary demoted to a standby that rejects clients mid-run reports the standby instead of failing the run."""
+    instance['hadr'] = {'enabled': True}
+    check = IbmDb2Check('ibm_db2', {}, [instance])
+    check._connection.conn = mock.MagicMock()
+    closed = Exception('[IBM][CLI Driver] CLI0106E  Connection is closed. SQLSTATE=08003')
+
+    with (
+        mock.patch('ibm_db.exec_immediate', side_effect=[mock.Mock()] * successful_queries + [closed]),
+        mock.patch('ibm_db.fetch_assoc', side_effect=[HADR_PRIMARY_ROW, False]),
+        mock.patch('ibm_db.connect', side_effect=Exception(HADR_STANDBY_REJECTION)),
+        mock.patch('datadog_checks.ibm_db2.ibm_db2.get_version', return_value='12.01.0500'),
+    ):
+        dd_run_check(check)
+
+    last_connect = aggregator.service_checks(IbmDb2Check.SERVICE_CHECK_CONNECT)[-1]
+    assert last_connect.status == AgentCheck.OK
+    assert 'hadr_role:standby' in last_connect.tags
+    assert not aggregator.metric_names
+    assert check._connection.conn is None
+
+
+@pytest.mark.parametrize(
+    'state, connect_status, expected',
+    [
+        ('PEER', 'CONNECTED', AgentCheck.OK),
+        ('PEER', 'CONGESTED', AgentCheck.WARNING),
+        ('REMOTE_CATCHUP', 'CONNECTED', AgentCheck.WARNING),
+        ('DISCONNECTED_PEER', 'CONNECTED', AgentCheck.WARNING),
+        ('DISCONNECTED', 'DISCONNECTED', AgentCheck.CRITICAL),
+        ('PEER', 'DISCONNECTED', AgentCheck.CRITICAL),
+        (None, None, AgentCheck.UNKNOWN),
+    ],
+)
+def test_hadr_status_to_service_check(state: str | None, connect_status: str | None, expected: int):
+    """Disconnection is critical, lagging or congested replication is a warning, and only connected peers are OK."""
+    assert hadr_status_to_service_check(state, connect_status) == expected

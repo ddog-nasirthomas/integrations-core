@@ -89,7 +89,7 @@ def test_dbm_e2e(dd_agent_check: Callable[..., AggregatorStub], instance: dict):
 @pytest.mark.e2e
 @pytest.mark.skipif(not DB2_HADR_READS_OFF, reason='Runs in the hadr-reads-off environment')
 def test_e2e_hadr_reads_off(dd_agent_check: Callable[..., AggregatorStub]):
-    """The primary reports the standard surface; a standby without reads reports only a failed connection."""
+    """With `hadr` enabled, the primary reports HADR health and a standby without reads reports only that it is one."""
     aggregator = dd_agent_check(rate=True)
 
     def service_checks(name: str, role: str) -> list:
@@ -99,14 +99,21 @@ def test_e2e_hadr_reads_off(dd_agent_check: Callable[..., AggregatorStub]):
     assert primary and all(sc.status == AgentCheck.OK for sc in primary)
     statuses = service_checks('ibm_db2.status', 'primary')
     assert statuses and all(sc.status == AgentCheck.OK for sc in statuses)
+    # The pair has one standby, in peer state and connected.
+    hadr_statuses = service_checks('ibm_db2.hadr.status', 'primary')
+    assert hadr_statuses
+    for sc in hadr_statuses:
+        assert sc.status == AgentCheck.OK
+        assert {'standby_id:1', 'db:datadog', 'foo:bar'} <= set(sc.tags)
 
     standby = service_checks('ibm_db2.can_connect', 'standby')
     assert standby
     for sc in standby:
-        assert sc.status == AgentCheck.CRITICAL
-        assert sc.message == 'Unable to create new connection to database: datadog'
+        assert sc.status == AgentCheck.OK
         assert {'db:datadog', 'foo:bar'} <= set(sc.tags)
+    assert len(aggregator.service_checks('ibm_db2.can_connect')) == len(primary) + len(standby)
     assert not service_checks('ibm_db2.status', 'standby')
+    assert not service_checks('ibm_db2.hadr.status', 'standby')
 
     def identities(role: str) -> set[str]:
         return {
@@ -119,11 +126,12 @@ def test_e2e_hadr_reads_off(dd_agent_check: Callable[..., AggregatorStub]):
     assert len(identities('primary')) == len(identities('standby')) == 1
     assert identities('primary') != identities('standby')
 
-    for metric in metrics.STANDARD:
+    for metric in [*metrics.STANDARD, *metrics.HADR]:
         aggregator.assert_metric_has_tag(metric, 'hadr_role:primary')
         aggregator.assert_metric_has_tag(metric, 'db:datadog')
         aggregator.assert_metric_has_tag(metric, 'foo:bar')
         aggregator.assert_metric_has_tag_prefix(metric, 'database_instance:')
+    aggregator.assert_metric_has_tag('ibm_db2.hadr.log_gap', 'standby_id:1')
     standby_metrics = sorted(
         name
         for name in aggregator.metric_names

@@ -75,6 +75,12 @@ To monitor a Db2 instance, create a Db2 user with either the `EXECUTE` permissio
 * `DBADM` authority
 * `SQLADM` authority
 
+To collect HADR data with the `hadr` option, the user also needs `EXECUTE` permission on `SYSPROC.MON_GET_HADR`, unless it has one of the authorities above. `PUBLIC` has no default privilege on this routine:
+
+```sql
+GRANT EXECUTE ON FUNCTION SYSPROC.MON_GET_HADR TO USER <DATADOG_USER>;
+```
+
 To monitor the health of an instance, its associated databases, and database objects, enable the database system monitor switches for each of the objects you want to monitor:
 * Statement
 * Lock
@@ -302,6 +308,34 @@ establish a baseline before reporting subsequent executions. The Agent can miss 
 of queries that leave the package cache between collections. Query metrics monitor query
 workload only. They do not report replication lag or HADR health, and they do not identify
 the current primary.
+
+To report HADR health and the current role, enable the `hadr` option on the instance of
+each server in the pair. It requires `EXECUTE` on `SYSPROC.MON_GET_HADR` (see
+[Enable monitoring](#enable-monitoring)) and works with or without `dbm: true`:
+
+```yaml
+instances:
+  - db: appdb
+    host: db2-a.example.com
+    port: 50000
+    username: datadog
+    password: <PASSWORD>
+    hadr:
+      enabled: true
+```
+
+With `hadr` enabled, the check:
+
+- Tags its metrics and service checks with the server's current role, `hadr_role`
+  (`primary` or `standby`). The tag follows the server through a takeover, so the same
+  instance starts new series under its new role.
+- Reports `ibm_db2.hadr.log_gap`, the running average of the gap between the primary and
+  standby log positions in bytes, and the `ibm_db2.hadr.status` service check, built from the
+  HADR state and connection status. Both are tagged with `standby_id`, one per log-shipping
+  channel on a primary, or a single channel with `standby_id:0` on a readable standby.
+- Reports `ibm_db2.can_connect` as `OK`, tagged `hadr_role:standby`, when a standby without
+  reads on standby rejects the connection (SQL1776N reason code 1). Such a standby accepts
+  no SQL connections, so the check sends no other metrics or service checks for it.
 
 ### Validation
 

@@ -12,7 +12,7 @@
             "critical"
         ],
         "name": "Can Connect",
-        "description": "Returns `CRITICAL` if the Agent is unable to connect to the monitored IBM Db2 database, or `OK` otherwise."
+        "description": "Returns `CRITICAL` if the Agent is unable to connect to the monitored IBM Db2 database, or `OK` otherwise. With `hadr.enabled`, returns `OK` for an HADR standby that rejects client connections because reads on standby are disabled."
     },
     {
         "agent_version": "6.11.0",
@@ -30,5 +30,23 @@
         ],
         "name": "Database status",
         "description": "Returns `CRITICAL` if the monitored IBM Db2 database is quiesced, `WARNING` for quiesce-pending or rollforwards, or `OK` otherwise."
+    },
+    {
+        "agent_version": "7.87.0",
+        "integration": "IBM Db2",
+        "groups": [
+            "host",
+            "db",
+            "standby_id"
+        ],
+        "check": "ibm_db2.hadr.status",
+        "statuses": [
+            "ok",
+            "warning",
+            "critical",
+            "unknown"
+        ],
+        "name": "HADR status",
+        "description": "Returns `CRITICAL` if the HADR state or connection status of a standby log-shipping channel is disconnected, `WARNING` if the connection is congested or the standby is catching up, `OK` in peer state with a connected standby, or `UNKNOWN` otherwise. Requires `hadr.enabled`."
     }
 ]

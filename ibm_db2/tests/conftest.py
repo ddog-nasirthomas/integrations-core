@@ -129,10 +129,10 @@ def _hadr_reads_off_environment():
         {
             **deepcopy(CONFIG),
             'port': str(port),
-            'tags': ['foo:bar', f'hadr_role:{role}'],
+            'hadr': {'enabled': True},
             'database_identifier': {'template': '$resolved_hostname:$port'},
         }
-        for role, port in (('primary', primary_port), ('standby', standby_port))
+        for port in (primary_port, standby_port)
     ]
     with docker_run(
         compose_file,

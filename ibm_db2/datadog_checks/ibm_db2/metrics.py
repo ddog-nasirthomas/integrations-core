@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import ibm_db
 
 from . import queries
-from .utils import status_to_service_check
+from .utils import hadr_status_to_service_check, status_to_service_check
 
 if TYPE_CHECKING:
     from .connection import Db2Connection
@@ -344,6 +344,30 @@ class MetricsCollector:
 
             # https://www.ibm.com/support/knowledgecenter/SSEPGG_11.1.0/com.ibm.db2.luw.admin.mon.doc/doc/r0001279.html
             self._check.monotonic_count('log.writes', tlog['log_writes'], tags=self._check.tags)
+
+    def query_hadr(self) -> list[dict]:
+        """Return the `MON_GET_HADR` rows: one per standby on a primary, one on a readable standby."""
+        return list(self._connection.iter_rows(queries.HADR_TABLE, ibm_db.fetch_assoc))
+
+    def submit_hadr(self, rows: list[dict]) -> None:
+        for row in rows:
+            tags = ['standby_id:{}'.format(row['standby_id'])]
+            tags.extend(self._check.tags)
+
+            # Running average of the primary log position minus the standby log position, in bytes.
+            self._check.gauge('hadr.log_gap', row['hadr_log_gap'], tags=tags)
+
+            state = row['hadr_state']
+            connect_status = row['hadr_connect_status']
+            status = hadr_status_to_service_check(state, connect_status)
+            message = None
+            if status != self._check.OK:
+                message = 'HADR state: {}, connect status: {}, sync mode: {}'.format(
+                    state, connect_status, row['hadr_syncmode']
+                )
+            self._check.service_check(
+                self._check.SERVICE_CHECK_HADR_STATUS, status, tags=tags, message=message, raw=True
+            )
 
     def track_table_space_state_changes(self, name, state, tags):
         previous_state = self._table_space_states.get(name)

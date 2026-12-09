@@ -23,7 +23,7 @@ if Platform.is_windows():
 
 from .__about__ import __version__
 from .config import build_config
-from .connection import Db2Connection, Db2ConnectionError
+from .connection import Db2Connection, Db2ConnectionError, Db2HadrStandbyError
 from .custom_metrics import CustomMetricsCollector
 from .health import Db2Health
 from .metrics import MetricsCollector
@@ -38,6 +38,7 @@ class IbmDb2Check(DatabaseCheck):
     METRIC_PREFIX = 'ibm_db2'
     SERVICE_CHECK_CONNECT = '{}.can_connect'.format(METRIC_PREFIX)
     SERVICE_CHECK_STATUS = '{}.status'.format(METRIC_PREFIX)
+    SERVICE_CHECK_HADR_STATUS = '{}.hadr.status'.format(METRIC_PREFIX)
     EVENT_TABLE_SPACE_STATE = '{}.tablespace_state_change'.format(METRIC_PREFIX)
     DATABASE_INSTANCE_COLLECTION_INTERVAL = 300
 
@@ -106,6 +107,11 @@ class IbmDb2Check(DatabaseCheck):
         self._submit_initialization_health_event()
         if self._connection.conn is None:
             self._connection.connect()
+        try:
+            hadr_rows = self._refresh_hadr_role() if self._config.hadr.enabled else []
+        except Db2HadrStandbyError:
+            # Demoted to a standby that rejects clients; reconnecting already reported it.
+            return
         self.emit_connection_service_checks()
         if self._connection.conn is None:
             return
@@ -115,13 +121,41 @@ class IbmDb2Check(DatabaseCheck):
         for query_method in self._query_methods:
             try:
                 query_method()
+            except Db2HadrStandbyError:
+                return
             except Db2ConnectionError:
                 raise
             except Exception as e:
                 self.log.warning('Encountered error running `%s`: %s', query_method.__name__, str(e))
                 continue
+        self._metrics.submit_hadr(hadr_rows)
 
         self.run_async_jobs(self.tags)
+
+    def _refresh_hadr_role(self) -> list[dict]:
+        """
+        Set the `hadr_role` tag from `MON_GET_HADR` before anything is submitted, and return its rows.
+
+        The tag is removed when the role cannot be read. Without a connection, the role is set by
+        `emit_connection_service_checks`. Raises `Db2HadrStandbyError` if the query's reconnect
+        reaches a standby that rejects clients.
+        """
+        if self._connection.conn is None:
+            return []
+
+        try:
+            rows = self._metrics.query_hadr()
+        except Db2ConnectionError:
+            raise
+        except Exception as e:
+            self.log.warning('Encountered error running `%s`: %s', 'query_hadr', str(e))
+            rows = []
+
+        if rows:
+            self.tag_manager.set_tag('hadr_role', rows[0]['hadr_role'].lower(), replace=True)
+        else:
+            self.tag_manager.delete_tag('hadr_role')
+        return rows
 
     def shutdown(self) -> None:
         self._connection.close()
@@ -230,7 +264,13 @@ class IbmDb2Check(DatabaseCheck):
         }
 
     def emit_connection_service_checks(self):
-        if self._connection.conn is None:
+        if self._connection.hadr_standby:
+            # Rejecting clients is how a standby without reads on standby behaves, not a failure.
+            self.tag_manager.set_tag('hadr_role', 'standby', replace=True)
+            self.service_check(self.SERVICE_CHECK_CONNECT, self.OK, tags=self.tags, raw=True)
+        elif self._connection.conn is None:
+            if self._config.hadr.enabled:
+                self.tag_manager.delete_tag('hadr_role')
             self.service_check(
                 self.SERVICE_CHECK_CONNECT,
                 self.CRITICAL,

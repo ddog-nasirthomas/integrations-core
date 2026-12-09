@@ -9,7 +9,7 @@ import ibm_db
 
 from datadog_checks.base.utils.db.sql_commenter import add_sql_comment
 
-from .utils import scrub_connection_string
+from .utils import is_hadr_standby_rejection, scrub_connection_string
 
 if TYPE_CHECKING:
     from .config_models import InstanceConfig
@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 
 class Db2ConnectionError(Exception):
     """Exception raised when a Db2 connection cannot be established."""
+
+
+class Db2HadrStandbyError(Db2ConnectionError):
+    """Raised instead of `Db2ConnectionError` when HADR is enabled and the server is a standby rejecting clients."""
 
 
 def get_connection_data(
@@ -54,9 +58,15 @@ class Db2Connection:
         self._config = config
         self._on_reconnect = on_reconnect
         self.conn = None
+        # Whether the last connection attempt reached an HADR standby that rejects clients. Only set with HADR enabled.
+        self.hadr_standby = False
 
     def connect(self) -> None:
-        """Open a new connection, leaving `conn` as `None` if it fails."""
+        """
+        Open a new connection, leaving `conn` as `None` if it fails.
+
+        With HADR enabled, a rejection with SQL1776N reason code 1 sets `hadr_standby`.
+        """
         target, username, password = get_connection_data(
             self._config.db,
             self._config.username,
@@ -71,15 +81,22 @@ class Db2Connection:
         # Get column names in lower case
         connection_options = {ibm_db.ATTR_CASE: ibm_db.CASE_LOWER}
 
+        self.hadr_standby = False
         try:
             self._check.log.debug("Attempting to connect to Db2 with `%s`...", scrub_connection_string(target))
             self.conn = ibm_db.connect(target, username, password, connection_options)
         except Exception as e:
+            self.conn = None
+            if self._config.hadr.enabled and is_hadr_standby_rejection(str(e)):
+                self.hadr_standby = True
+                self._check.log.debug(
+                    'Database `%s` is an HADR standby that rejects client connections: %s', self._config.db, e
+                )
+                return
             if self._config.host:
                 self._check.log.error('Unable to connect with `%s`: %s', scrub_connection_string(target), e)
             else:  # no cov
                 self._check.log.error('Unable to connect to database `%s` as user `%s`: %s', target, username, e)
-            self.conn = None
 
     def ensure_connected(self) -> Any:
         """Return an active driver connection, or raise `Db2ConnectionError` if connecting fails."""
@@ -89,7 +106,7 @@ class Db2Connection:
         self.close()
         self.connect()
         if self.conn is None:
-            raise Db2ConnectionError("Unable to create new connection")
+            raise self._connection_error()
         if self._on_reconnect is not None:
             self._on_reconnect()
         return self.conn
@@ -99,7 +116,8 @@ class Db2Connection:
         Execute `query` and yield rows fetched with `method` (an `ibm_db` fetch function).
 
         If execution fails, reconnects once, calls `on_reconnect`, and retries. Raises
-        `Db2ConnectionError` if the reconnect fails.
+        `Db2ConnectionError` if the reconnect fails, or `Db2HadrStandbyError` if it reaches
+        an HADR standby that rejects clients.
         """
         query = add_sql_comment(query, service='datadog-agent')
         # https://github.com/ibmdb/python-ibmdb/wiki/APIs
@@ -114,7 +132,7 @@ class Db2Connection:
             if self._on_reconnect is not None:
                 self._on_reconnect()
             if self.conn is None:
-                raise Db2ConnectionError("Unable to create new connection")
+                raise self._connection_error()
 
             cursor = ibm_db.exec_immediate(self.conn, query)
 
@@ -124,6 +142,11 @@ class Db2Connection:
 
             # Get next row, if any
             row = method(cursor)
+
+    def _connection_error(self) -> Db2ConnectionError:
+        if self.hadr_standby:
+            return Db2HadrStandbyError("The server is an HADR standby that rejects client connections")
+        return Db2ConnectionError("Unable to create new connection")
 
     def close(self) -> None:
         if self.conn is None:

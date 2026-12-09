@@ -96,3 +96,9 @@ TRANSACTION_LOG_TABLE_COLUMNS = ('log_reads', 'log_writes', 'total_log_available
 TRANSACTION_LOG_TABLE = 'SELECT {} FROM TABLE(MON_GET_TRANSACTION_LOG(-1))'.format(
     ', '.join(TRANSACTION_LOG_TABLE_COLUMNS)
 )
+
+
+# https://www.ibm.com/docs/en/SS6NHC/com.ibm.swg.im.dashdb.sql.rtn.doc/doc/r0059275.html
+# Member host names are internal, so they are not queried.
+HADR_TABLE_COLUMNS = ('hadr_role', 'standby_id', 'hadr_state', 'hadr_syncmode', 'hadr_connect_status', 'hadr_log_gap')
+HADR_TABLE = 'SELECT {} FROM TABLE(MON_GET_HADR(-2))'.format(', '.join(HADR_TABLE_COLUMNS))
