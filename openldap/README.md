@@ -68,6 +68,31 @@ If the `cn=Monitor` backend is not configured on your server, follow these steps
        EOF
    ```
 
+#### Authenticate with SASL EXTERNAL (optional)
+
+Instead of storing a bind password in the Agent configuration, the check can bind with the SASL `EXTERNAL` mechanism by setting `sasl_mechanism: EXTERNAL`. The server then takes the identity of the Agent from the connection:
+
+- With an `ldaps://` URL, the identity is the Subject DN of the client certificate set with `ssl_cert` and `ssl_key`, in LDAP order (for example `cn=datadog-agent,o=example`). The server must request client certificates, so set `olcTLSVerifyClient` to `try` or `demand` and make sure `olcTLSCACertificateFile` trusts the CA that signed the client certificate. StartTLS on `ldap://` URLs is not supported.
+- With an `ldapi://` URL, the identity is the user and group the Agent process runs as (usually `dd-agent`), in the form `gidNumber=<GID>+uidNumber=<UID>,cn=peercred,cn=external,cn=auth`. That user must be able to open the socket. This transport is not available on Windows.
+
+Grant this identity read access to the monitor database, either directly or by mapping it to a directory DN with `olcAuthzRegexp`:
+
+```text
+    cat <<EOF | sudo ldapmodify -Y EXTERNAL -H ldapi:///
+    dn: cn=config
+    changetype: modify
+    add: olcAuthzRegexp
+    olcAuthzRegexp: "^cn=datadog-agent,o=example$" "<USER_DISTINGUISHED_NAME>"
+
+    dn: olcDatabase={<INDEX>}Monitor,cn=config
+    changetype: modify
+    add: olcAccess
+    olcAccess: {0}to dn.subtree="cn=Monitor" by dn.exact="<USER_DISTINGUISHED_NAME>" read by * break
+    EOF
+```
+
+With `sasl_mechanism` set, `username` and `password` are ignored, and custom queries that don't set their own `username` also bind with SASL `EXTERNAL`.
+
 #### Configure the OpenLDAP integration
 
 <!-- xxx tabs xxx -->
@@ -100,6 +125,18 @@ To configure this check for an Agent running on a host:
        ## Password associated with `username`
        #
        password: "<PASSWORD>"
+   ```
+
+   To authenticate with SASL `EXTERNAL` and a client certificate instead of a password, see [Authenticate with SASL EXTERNAL](#authenticate-with-sasl-external-optional):
+
+   ```yaml
+   init_config:
+
+   instances:
+     - url: ldaps://localhost:636
+       sasl_mechanism: EXTERNAL
+       ssl_cert: <CLIENT_CERT_PATH>
+       ssl_key: <KEY_PEM_PATH>
    ```
 
 2. [Restart the Agent][3].

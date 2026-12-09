@@ -72,6 +72,19 @@ def instance():
 
 
 @pytest.fixture
+def instance_sasl_external():
+    instance = deepcopy(DEFAULT_INSTANCE)
+    del instance['username']
+    del instance['password']
+    instance['url'] = LDAPS_URL
+    instance['sasl_mechanism'] = 'EXTERNAL'
+    instance['ssl_verify'] = False
+    instance['ssl_cert'] = os.path.join(CERTS_DIR, 'client.crt')
+    instance['ssl_key'] = os.path.join(CERTS_DIR, 'client.key')
+    return instance
+
+
+@pytest.fixture
 def instance_ssl():
     instance = deepcopy(DEFAULT_INSTANCE)
     instance['url'] = LDAPS_URL

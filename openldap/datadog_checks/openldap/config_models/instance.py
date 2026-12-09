@@ -45,6 +45,7 @@ class InstanceConfig(BaseModel):
     metric_patterns: Optional[MetricPatterns] = None
     min_collection_interval: Optional[float] = None
     password: Optional[str] = None
+    sasl_mechanism: Optional[str] = None
     service: Optional[str] = None
     ssl_ca_certs: Optional[str] = None
     ssl_cert: Optional[str] = None
