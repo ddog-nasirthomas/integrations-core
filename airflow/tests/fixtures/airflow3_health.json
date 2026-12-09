@@ -1,0 +1,17 @@
+{
+  "metadatabase": {
+    "status": "healthy"
+  },
+  "scheduler": {
+    "status": "healthy",
+    "latest_scheduler_heartbeat": "2026-12-09T18:41:38.342630+00:00"
+  },
+  "triggerer": {
+    "status": null,
+    "latest_triggerer_heartbeat": null
+  },
+  "dag_processor": {
+    "status": "healthy",
+    "latest_dag_processor_heartbeat": "2026-12-09T18:41:38.973421+00:00"
+  }
+}

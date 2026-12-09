@@ -30,7 +30,7 @@ All steps below are needed for the Airflow integration to work properly. Before 
 
 There are two parts of the Airflow integration:
 
-- The Datadog Agent portion, which makes requests to a provided endpoint for Airflow to report whether it can connect and is healthy. The Agent integration also queries Airflow to produce some of its own metrics. *Support for Airflow V1 and V2*.
+- The Datadog Agent portion, which makes requests to a provided endpoint for Airflow to report whether it can connect and is healthy. The Agent integration also queries Airflow to produce some of its own metrics. *Support for Airflow V1, V2, and V3*.
 - The Airflow StatsD portion, where Airflow can be configured to send metrics to the Datadog Agent, which can remap the Airflow notation to a Datadog notation. *Support for Airflow V1, V2, and V3*.
 
 The Airflow integration's [metrics](#metrics) come from both the Agent and StatsD portions.
@@ -42,11 +42,11 @@ The Airflow integration's [metrics](#metrics) come from both the Agent and Stats
 
 ##### Configure Datadog Agent Airflow integration
 
-**Note:** The Datadog Agent's `airflow` integration does not support Airflow V3.
-
 Configure the Agent's `airflow` check included in the [Datadog Agent][4] package to collect health metrics and service checks. This can be done by editing the `url` within the `airflow.d/conf.yaml` file, in the `conf.d/` folder at the root of your Agent's configuration directory, to start collecting your Airflow service checks. See the [sample airflow.d/conf.yaml][5] for all available configuration options.
 
-Ensure that `url` matches your Airflow [webserver `base_url`][19], the URL used to connect to your Airflow instance.
+Ensure that `url` matches your Airflow [webserver `base_url`][19], the URL used to connect to your Airflow instance. On Airflow V3, set `url` to the Airflow API server, which replaces the webserver.
+
+On Airflow V3, listing running task instances requires authentication: the Agent exchanges the configured `username` and `password` for a JWT, and sends it as a Bearer token. The health and version endpoints used for `airflow.can_connect` and `airflow.healthy` do not require authentication.
 
 ##### Connect Airflow to DogStatsD
 
@@ -431,8 +431,6 @@ _Available for Agent versions >6.0_
 
 ##### Configure Datadog Agent Airflow integration
 
-**Note:** The Datadog Agent's `airflow` integration does not support Airflow V3.
-
 For containerized environments, see the [Autodiscovery Integration Templates][8] for guidance on applying the parameters below.
 
 | Parameter            | Value                             |
@@ -441,9 +439,11 @@ For containerized environments, see the [Autodiscovery Integration Templates][8]
 | `<INIT_CONFIG>`      | blank or `{}`                     |
 | `<INSTANCE_CONFIG>`  | `{"url": "http://%%host%%:8080"}` |
 
-Ensure that `url` matches your Airflow [webserver `base_url`][19], the URL used to connect to your Airflow instance. Replace `localhost` with the template variable `%%host%%`.
+Ensure that `url` matches your Airflow [webserver `base_url`][19], the URL used to connect to your Airflow instance. Replace `localhost` with the template variable `%%host%%`. On Airflow V3, set `url` to the Airflow API server, which replaces the webserver.
 
-If you are using the [official Airflow Helm chart][24], target the `webserver` pod and its `webserver` container. Choose one of the following Autodiscovery configurations:
+On Airflow V3, listing running task instances requires authentication: add `username` and `password` to the instance configuration, and the Agent exchanges them for a JWT that it sends as a Bearer token. The health and version endpoints used for `airflow.can_connect` and `airflow.healthy` do not require authentication.
+
+If you are using the [official Airflow Helm chart][24], target the `webserver` pod and its `webserver` container. On Airflow V3, the chart runs the `apiServer` component in place of the `webserver`: target the API server pod and its `api-server` container instead. Choose one of the following Autodiscovery configurations:
 
 ###### Kubernetes annotations
 
@@ -579,6 +579,8 @@ See [service_checks.json][18] for a list of service checks provided by this inte
 
 You may need to configure parameters for the Datadog Agent to make authenticated requests to Airflow's API. Use one of the available [configuration options][23].
 
+On Airflow V3, the Agent authenticates with a JWT that it requests from the API server's `/auth/token` endpoint with the configured `username` and `password`. Make sure that this user can log in through the configured auth manager and can read task instances.
+
 ### Datadog DogStatsD package and origin detection
 
 Airflow can use its own StatsD library, as well the Datadog Python DogStatsD logger. Using the Datadog Python DogStatsD can provide extra tagging options, including [Origin Detection][27] in Kubernetes.
@@ -630,7 +632,7 @@ Need help? Contact [Datadog support][11].
 [20]: https://airflow.apache.org/docs/apache-airflow/stable/executor/kubernetes.html
 [21]: http://docs.datadoghq.com/resources/json/airflow_ust.json
 [22]: https://github.com/apache/airflow/blob/helm-chart/1.16.0/chart/values.yaml#L1583
-[23]: https://github.com/DataDog/integrations-core/blob/master/airflow/datadog_checks/airflow/data/conf.yaml.example#L84-L118
+[23]: https://github.com/DataDog/integrations-core/blob/master/airflow/datadog_checks/airflow/data/conf.yaml.example#L87-L121
 [24]: https://airflow.apache.org/docs/helm-chart/stable/index.html
 [25]: https://airflow.apache.org/docs/apache-airflow-providers-datadog/stable/index.html
 [26]: https://airflow.apache.org/docs/docker-stack/entrypoint.html#installing-additional-requirements

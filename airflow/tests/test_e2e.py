@@ -11,7 +11,6 @@ from .common import WORKLOAD_DAG_ID, WORKLOAD_TASK_ID
 
 
 @pytest.mark.e2e
-@common.requires_airflow_2_api
 def test_service_checks_e2e(dd_agent_check):
     aggregator = dd_agent_check(common.FULL_CONFIG)
 

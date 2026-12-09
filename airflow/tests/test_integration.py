@@ -10,7 +10,6 @@ from .test_e2e import assert_service_checks
 
 
 @pytest.mark.usefixtures('dd_environment')
-@common.requires_airflow_2_api
 def test_service_checks_integration(aggregator, dd_run_check):
     check = AirflowCheck('airflow', common.FULL_CONFIG, [common.INSTANCE])
     dd_run_check(check)

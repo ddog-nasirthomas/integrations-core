@@ -4,8 +4,6 @@
 
 import os
 
-import pytest
-
 from datadog_checks.dev import get_docker_hostname
 
 HOST = get_docker_hostname()
@@ -33,7 +31,3 @@ FULL_CONFIG = {
 
 
 INSTANCE_WRONG_URL = {'url': 'http://localhost:5555', 'tags': ['key:my-tag']}
-
-requires_airflow_2_api = pytest.mark.xfail(
-    not IS_AIRFLOW_2, reason='Airflow 3 /api/v2 support is pending in the check (FRAGENT-3706)', strict=True
-)

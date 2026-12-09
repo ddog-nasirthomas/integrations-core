@@ -13,7 +13,11 @@ files:
       fleet_configurable: true
       formats: ["url"]
       required: true
-      description: The URL used to connect to the Airflow instance (use the Airflow web server REST API endpoint).
+      description: |
+        The URL used to connect to the Airflow instance: the Airflow 3 API server, or the Airflow 2 web server
+        REST API endpoint.
+
+        On Airflow 3, `username` and `password` are exchanged for a JWT used to list running task instances.
       value:
         type: string
     - name: collect_ongoing_duration
